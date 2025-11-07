@@ -1,0 +1,12 @@
+node_modules
+npm-debug.log
+Dockerfile
+.dockerignore
+user_data/
+*.png
+*.jpg
+.screenshot*
+.env
+.vscode/
+.git
+.gitignore
