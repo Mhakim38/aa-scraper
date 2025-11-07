@@ -1,5 +1,6 @@
 import puppeteer from 'puppeteer-extra';
 import StealthPlugin from 'puppeteer-extra-plugin-stealth';
+import cpp from './formula.js';
 
 puppeteer.use(StealthPlugin());
 
@@ -100,12 +101,35 @@ puppeteer.use(StealthPlugin());
   await page.locator('input#flightSearchForm.button.reSubmit').click();
   await page.waitForNavigation({ waitUntil: 'networkidle2' });
 
-  // Take a screenshot of the search results
+  // Take a screenshot of the search results - full page
   await page.screenshot({ path: 'aa-flight-results.png', fullPage: true });
 
   // Start Scraping the data here...
-  
+  let nonstopText = await page.locator('span.nonstop').evaluate(el => el.textContent); //This is for nonstop
 
+  if (nonstopText) {
+    is_nonstop = true;
+  } else {
+    is_nonstop = false;
+  }
+  
+  //Flight details
+  let flightNumber = await page.locator('span.connecting-flt-details.flight-number').evaluate(el => el.textContent.trim());
+  let depart_time = await page.locator('div.flt-times').evaluate(el => el.textContent.trim()); //Depart
+  let arrive_time = await page.locator('div.flt-times').evaluate(el => el.textContent.trim()); //Arrive
+  let duration = await page.locator('div.duration').evaluate(el => el.textContent.trim()); //Time duration
+  
+  const main_cabin_card = await page.locator('button#flight1-product0').evaluate(el => el.textContent.trim());
+
+  //Select Main Cabin data only
+  if (main_cabin_card) {
+    let points_needed = await page.locator('span.per-pax-amount').evaluate(el => el.textContent.trim());
+    let taxes_fees = await page.locator('div.per-pax-addon').evaluate(el => el.textContent.trim());
+  } else{
+    console.log('This is not a main cabin fare.');
+  }
+
+  
   await browser.close();
 })();
 
