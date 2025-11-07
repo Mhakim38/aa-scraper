@@ -6,7 +6,7 @@ puppeteer.use(StealthPlugin());
 (async () => {
   const browser = await puppeteer.launch({
     headless: false,
-    executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', //Use own Chrome
     // userDataDir: 'C:/Users/Admin/AppData/Local/Google/Chrome/User Data',
     defaultViewport: null,
     args: [
@@ -24,39 +24,45 @@ puppeteer.use(StealthPlugin());
   const page = await browser.newPage();
 
   const userAgent =
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.6668.71 Safari/537.36';
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:144.0) Gecko/20100101 Firefox/144.0';
   await page.setUserAgent(userAgent);
 
   await page.setExtraHTTPHeaders({
-    'Accept-Language': 'en-US,en;q=0.9',
-    Referer: 'https://google.com',
+    'Accept-Language': 'en-US,en;q=0.5',
+    // Referer: 'https://google.com', // This is the origin for the header
   });
 
+  // Start from google.com
   // await page.close();
   await page.goto('https://google.com/', { waitUntil: 'networkidle2' });
-  // await page.keyboard.press('/');
 
+  // Type in the search box
   await page.click('textarea#APjFqb');
   await page.type('textarea#APjFqb', 'American Airlines', { delay: 100 });
-  // Use the proper Puppeteer key names
+
+  // Navigate the suggestions with keyboard and press Enter
   await page.keyboard.press('ArrowDown');
-  // waitForNavigation should be paired with the action that triggers navigation
   await Promise.all([
     page.waitForNavigation({ waitUntil: 'networkidle2' }),
     page.keyboard.press('Enter'),
   ]);
 
+  // Take a screenshot of the search results (Capcatcha here maybe)
   await page.screenshot({ path: 'flight-search.png', fullPage: true });
 
-  // Click the search result whose H3 text matches the target string
+  // Click the search result with h3 of American Airlines
   await page.waitForSelector('h3', { timeout: 20000 });
   const clicked = await page.$$eval(
     'h3',
     (nodes, text) => {
       const target = nodes.find(n => n.textContent && n.textContent.trim() === text);
-      if (!target) return false;
-      const link = target.closest('a');
-      if (!link) return false;
+      if (!target) 
+        return false;
+        const link = target.closest('a');
+
+      if (!link) 
+        return false;
+      
       link.click();
       return true;
     },
@@ -69,7 +75,38 @@ puppeteer.use(StealthPlugin());
     console.warn('H3 with the exact text not found.');
   }
 
-  // await browser.close();
+  // Navigate using puppeteer to aa.com
+
+  // Click the "One Way" radio button
+  await page.waitForSelector('label[for="flightSearchForm.tripType.oneWay"]', { timeout: 10000 });
+  await page.click('label[for="flightSearchForm.tripType.oneWay"]');
+
+  // Fill the "From" field
+  await page.waitForSelector('input[name="originAirport"]', { timeout: 10000 });
+  await page.click('input[name="originAirport"]'); // Try to simulate human behavior
+  await page.type('input[name="originAirport"]', 'LAX', { delay: 150 });
+
+  // Fill the "To" field
+  await page.waitForSelector('input[name="destinationAirport"]', { timeout: 10000 });
+  await page.click('input[name="destinationAirport"]'); // Try to simulate human behavior
+  await page.type('input[name="destinationAirport"]', 'JFK', { delay: 150 });
+
+  // Fill the date
+  await page.waitForSelector('input[name="departDate"]', { timeout: 10000 });
+  await page.click('input[name="departDate"]', { clickCount: 3 });
+  await page.type('input[name="departDate"]', '12/15/2025', { delay: 100 });
+
+  // Click the search button
+  await page.locator('input#flightSearchForm.button.reSubmit').click();
+  await page.waitForNavigation({ waitUntil: 'networkidle2' });
+
+  // Take a screenshot of the search results
+  await page.screenshot({ path: 'aa-flight-results.png', fullPage: true });
+
+  // Start Scraping the data here...
+  
+
+  await browser.close();
 })();
 
 
@@ -92,25 +129,6 @@ puppeteer.use(StealthPlugin());
 // await page.click('text=American Airlines - Official Site');
 // await page.waitForLoadState('networkidle');
 // await page.goto('https://www.aa.com/homePage.do?locale=en_US', { waitUntil: 'networkidle2' });
-
-// // Click the "One Way" radio button
-// await page.waitForSelector('label[for="flightSearchForm.tripType.oneWay"]', { timeout: 10000 });
-// await page.click('label[for="flightSearchForm.tripType.oneWay"]');
-
-// // Fill the "From" field
-// await page.waitForSelector('input[name="originAirport"]', { timeout: 10000 });
-// await page.click('input[name="originAirport"]');
-// await page.type('input[name="originAirport"]', 'LAX', { delay: 150 });
-
-// // Fill the "To" field
-// await page.waitForSelector('input[name="destinationAirport"]', { timeout: 10000 });
-// await page.click('input[name="destinationAirport"]');
-// await page.type('input[name="destinationAirport"]', 'JFK', { delay: 150 });
-
-// // Fill the date
-// await page.waitForSelector('input[name="departDate"]', { timeout: 10000 });
-// await page.click('input[name="departDate"]', { clickCount: 3 });
-// await page.type('input[name="departDate"]', '12/15/2025', { delay: 100 });
 
 // Wait for a moment (simulate human pause)
 // await page.waitForTimeout(1500);
