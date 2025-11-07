@@ -1,6 +1,6 @@
 import puppeteer from 'puppeteer-extra';
 import StealthPlugin from 'puppeteer-extra-plugin-stealth';
-import cpp from './formula.js';
+import computeCPP from './formula.js';
 
 puppeteer.use(StealthPlugin());
 
@@ -48,27 +48,32 @@ puppeteer.use(StealthPlugin());
     page.keyboard.press('Enter'),
   ]);
 
-  // Take a screenshot of the search results (Capcatcha here maybe)
+  // Take a screenshot of the search results
   await page.screenshot({ path: 'flight-search.png', fullPage: true });
 
-  // Click the search result with h3 of American Airlines
+  // Click the search result with h3 of American Airlines using locator-safe reads
   await page.waitForSelector('h3', { timeout: 20000 });
-  const clicked = await page.$$eval(
-    'h3',
-    (nodes, text) => {
-      const target = nodes.find(n => n.textContent && n.textContent.trim() === text);
-      if (!target) 
-        return false;
-        const link = target.closest('a');
-
-      if (!link) 
-        return false;
-      
-      link.click();
-      return true;
-    },
-    'American Airlines - Airline tickets and low fares at aa.com'
-  );
+  const h3s = page.locator('h3');
+  let clicked = false;
+  const h3Count = await h3s.count();
+  for (let i = 0; i < h3Count; i++) {
+    const txt = (await h3s.nth(i).textContent())?.trim();
+    if (txt === 'American Airlines - Airline tickets and low fares at aa.com') {
+      // try clicking the h3 (or its ancestor link)
+      try {
+        await h3s.nth(i).click({ timeout: 3000 });
+      } catch (e) {
+        // fallback: click the closest anchor via evaluate
+        await page.evaluate((idx) => {
+          const h = document.querySelectorAll('h3')[idx];
+          const a = h && h.closest && h.closest('a');
+          if (a) a.click();
+        }, i);
+      }
+      clicked = true;
+      break;
+    }
+  }
 
   if (clicked) {
     await page.waitForNavigation({ waitUntil: 'networkidle2' });
@@ -105,31 +110,107 @@ puppeteer.use(StealthPlugin());
   await page.screenshot({ path: 'aa-flight-results.png', fullPage: true });
 
   // Start Scraping the data here...
-  let nonstopText = await page.locator('span.nonstop').evaluate(el => el.textContent); //This is for nonstop
+  // Helper to safely read trimmed text from a selector
+  const getText = async (selector) => {
+    try {
+      const el = await page.locator(selector);
+      const txt = await el.evaluate(e => e.textContent || '');
+      return txt.replace(/\s+/g, ' ').trim();
+    } catch (e) {
+      return null;
+    }
+  };
 
-  if (nonstopText) {
-    is_nonstop = true;
-  } else {
-    is_nonstop = false;
-  }
-  
-  //Flight details
-  let flightNumber = await page.locator('span.connecting-flt-details.flight-number').evaluate(el => el.textContent.trim());
-  let depart_time = await page.locator('div.flt-times').evaluate(el => el.textContent.trim()); //Depart
-  let arrive_time = await page.locator('div.flt-times').evaluate(el => el.textContent.trim()); //Arrive
-  let duration = await page.locator('div.duration').evaluate(el => el.textContent.trim()); //Time duration
-  
-  const main_cabin_card = await page.locator('button#flight1-product0').evaluate(el => el.textContent.trim());
+  const trySelectors = async (selectors) => {
+    for (const s of selectors) {
+      const v = await getText(s);
+      if (v) return v;
+    }
+    return null;
+  };
 
-  //Select Main Cabin data only
+  const nonstopText = await getText('span.nonstop');
+  const is_nonstop = !!nonstopText;
+
+  // Flight details (with fallbacks)
+  const flightNumber = await trySelectors([
+    'span.connecting-flt-details.flight-number',
+    '.flight-number',
+    '.flt-number',
+    'span.flightNumber'
+  ]) || 'error Flight Number';
+
+  // Attempt to read depart and arrive times (many sites use multiple .flt-times elements)
+  const fltTimes = await page.$$eval('div.flt-times', nodes => nodes.map(n => n.textContent.trim()).slice(0, 2)).catch(() => []);
+  const depart_time = fltTimes[0] || await trySelectors(['div.depart-time', '.departure-time']) || 'error Depart Time';
+  const arrive_time = fltTimes[1] || await trySelectors(['div.arrive-time', '.arrival-time']) || 'error Arrive Time';
+
+  const duration = await trySelectors(['div.duration', '.flight-duration']) || 'error Duration';
+
+  const main_cabin_card = await trySelectors([
+    'button#flight1-product0',
+    'button[data-fare-type="main"]',
+    '.main-cabin-card'
+  ]);
+
+  // prepare numeric values
+  let points_needed_raw = null;
+  let taxes_fees_raw = null;
+  let cash_price_raw = null;
+
   if (main_cabin_card) {
-    let points_needed = await page.locator('span.per-pax-amount').evaluate(el => el.textContent.trim());
-    let taxes_fees = await page.locator('div.per-pax-addon').evaluate(el => el.textContent.trim());
-  } else{
-    console.log('This is not a main cabin fare.');
+    points_needed_raw = await trySelectors(['span.per-pax-amount', '.points-amount', '.per-pax-amount']) || null;
+    taxes_fees_raw = await trySelectors(['div.per-pax-addon', '.taxes-fees', '.fees']) || null;
+    cash_price_raw = await trySelectors(['span.price', '.price-amount', '.total-price', 'div.fare-price']) || null;
+  } else {
+    console.log('This is not a main cabin fare or selectors did not match.');
   }
 
-  
+  const parseIntSafe = s => s ? parseInt(s.replace(/[^\d]/g, ''), 10) || null : null;
+  const parseFloatSafe = s => s ? parseFloat(s.replace(/[^0-9.]/g, '')) || null : null;
+
+  const points_required = parseIntSafe(points_needed_raw);
+  const taxes_fees_usd = parseFloatSafe(taxes_fees_raw);
+  const cash_price_usd = parseFloatSafe(cash_price_raw);
+
+  const cppValue = computeCPP(cash_price_usd, taxes_fees_usd, points_required);
+
+  // Build output JSON in required format. For multiple flights you'd iterate; here we build one result using scraped values.
+  const output = {
+    search_metadata: {
+      origin: 'LAX',
+      destination: 'JFK',
+      date: (function () {
+        // normalize MM/DD/YYYY -> YYYY-MM-DD
+        const m = '12/15/2025'.split('/');
+        if (m.length === 3) return `${m[2]}-${m[0].padStart(2,'0')}-${m[1].padStart(2,'0')}`;
+        return '2025-12-15';
+      })(),
+      passengers: 1,
+      cabin_class: 'economy'
+    },
+    flights: [
+      {
+        is_nonstop,
+        segments: [
+          {
+            flight_number: flightNumber || 'N/A',
+            departure_time: depart_time || 'N/A',
+            arrival_time: arrive_time || 'N/A'
+          }
+        ],
+        total_duration: duration || 'N/A',
+        points_required: points_required || null,
+        cash_price_usd: cash_price_usd || null,
+        taxes_fees_usd: taxes_fees_usd || null,
+        cpp: cppValue
+      }
+    ],
+    total_results: 1
+  };
+
+  console.log(JSON.stringify(output, null, 2));
+
   await browser.close();
 })();
 
